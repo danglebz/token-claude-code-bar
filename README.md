@@ -1,0 +1,177 @@
+# Token Claude Code Bar
+
+Claude Code usage limits, live on the MacBook Pro Touch Bar.
+
+![Token Claude Code Bar on the Touch Bar](docs/touchbar.png)
+
+Claude Code tells you how much of your quota is left only when you ask it — you
+run `/usage`, read three numbers, and go back to work. TokenBar puts those same
+numbers where you already look: below the screen, always on, no keystroke.
+
+## What it shows
+
+One pill per usage window, straight from your account:
+
+| Pill | Window |
+| --- | --- |
+| `5h` | the rolling session limit |
+| `7d` | the weekly limit across all models |
+| `Fable`, `Opus`, … | per-model weekly limits, when your plan has them |
+
+Each pill carries the percentage used, a bar, and the countdown to that
+window's reset. The bar sits in Claude's clay up to 75%, turns amber at 75%,
+and red at 90% — colour changes only when it means something.
+
+Windows are discovered from the response, so a limit that Anthropic adds later
+appears on its own without a code change.
+
+## Requirements
+
+- A Mac with a **physical Touch Bar** — MacBook Pro 2016–2020, including the
+  M1 13" (`MacBookPro17,1`). `install.sh` warns when it cannot find
+  `TouchBarServer`.
+- **Xcode Command Line Tools** (`xcode-select --install`). Full Xcode is not
+  needed.
+- Claude Code signed in with a **Claude.ai subscription**. The usage endpoint is
+  OAuth-only, so API-key setups have nothing to report.
+
+Built and verified on macOS 26.6.1 (Tahoe), Swift 6.3.
+
+## Install
+
+```sh
+git clone https://github.com/danglebz/token-claude-code-bar.git
+cd token-claude-code-bar
+./install.sh
+```
+
+The app itself installs as `TokenBar.app` — the short form is what the bundle,
+the login agent, and the command-line flags use.
+
+That builds the app into `~/Applications`, registers a login agent so it comes
+back after a restart, and installs a statusline fallback (see [Fallbacks](#fallbacks)).
+It backs up `~/.claude/settings.json` to `settings.json.bak-tokenbar` before
+touching it, and is safe to re-run after any change.
+
+On first refresh macOS asks for keychain access to read Claude Code's OAuth
+token — choose **Always Allow**. The app is ad-hoc signed, so every rebuild is a
+new identity and the prompt returns; a real signing identity would end that.
+
+```sh
+./uninstall.sh    # removes the app, agent, and shim; restores the old statusline
+pkill -x TokenBar  # just stop it for now
+```
+
+## Controls
+
+| Control | Action |
+| --- | --- |
+| Tap a usage pill | refresh now |
+| `››` | hand the bar back to the front app for 30 seconds |
+| `esc`, brightness, volume, mute | the system controls TokenBar displaces |
+
+## How it works
+
+### Where the numbers come from
+
+`GET https://api.anthropic.com/api/oauth/usage` — the endpoint behind Claude
+Code's own `/usage` screen — authenticated with the OAuth token from the
+`Claude Code-credentials` keychain item. Claude is polled once a minute.
+
+The response includes a self-describing `limits` array, which is what TokenBar
+renders:
+
+```json
+{ "kind": "weekly_scoped", "percent": 24,
+  "resets_at": "2026-08-21T02:00:00+00:00",
+  "scope": { "model": { "display_name": "Fable" } } }
+```
+
+### Fallbacks
+
+If the keychain prompt is denied or the token has expired, TokenBar falls back to
+a snapshot of the `rate_limits` payload that Claude Code hands its `statusLine`
+command, and then to the last good API response cached on disk. That is what
+`hooks/tokenbar-statusline.sh` is for: it records the payload and then chains to
+whatever statusline you already had, so your prompt renders exactly as before.
+
+A pill dims once its data is over 20 minutes old rather than presenting stale
+numbers as current.
+
+### Privacy
+
+Your token is read from the keychain and sent to Anthropic — nowhere else. It is
+never written to disk or logged. The only files TokenBar creates are usage
+percentages under `~/.cache/tokenbar/`.
+
+## Why it owns the whole Touch Bar
+
+The obvious design is a small item in the Control Strip beside the system
+buttons, the way Pock and MTMR did it. **That no longer works on macOS 26.** The
+private entry point still exists and still returns cleanly, but the item never
+appears, and the system disagrees that it was ever registered:
+
+```c
+DFRElementSetControlStripPresenceForIdentifier(id, true);
+DFRElementGetControlStripPresenceForIdentifier(id);  // false
+```
+
+Verified false in both the `fullControlStrip` and `app` presentation modes, so
+it is not a Touch Bar settings problem. Presenting a system modal with
+`placement: 0` is equally dead — it leaves the system buttons untouched.
+
+What still works is `placement: 1`, a full-width takeover. That is the only
+placement macOS 26 grants a third-party app, so TokenBar takes the bar and puts
+back the controls it displaced:
+
+| Control | Implemented with | Needs permission |
+| --- | --- | --- |
+| Volume, mute | CoreAudio `kAudioDevicePropertyVolumeScalar` on the default output device | no |
+| Brightness | `DisplayServicesSetBrightness` via `dlsym` | no |
+| Escape | a synthesised `CGEvent` keystroke | **Accessibility** |
+
+Only Escape needs a grant, because delivering a keystroke to another app is
+exactly what Accessibility gates. The first tap prompts for it.
+
+Front apps re-present their own Touch Bar when they activate, so TokenBar
+re-asserts on every `didActivateApplication` and again on a 4-second timer.
+
+The three private AppKit selectors are declared in [`Sources/Private.h`](Sources/Private.h)
+so Swift can dispatch them normally. The DFRFoundation and DisplayServices
+symbols are resolved with `dlsym` at launch, so a macOS release that drops them
+degrades instead of crashing.
+
+## Development
+
+```sh
+./build.sh                 # Command Line Tools only, no Xcode project
+BIN=./build/TokenBar.app/Contents/MacOS/TokenBar
+$BIN --dump                # what the strip would show, with data age
+$BIN --probe-usage         # just the API call, parsed
+$BIN --probe-usage --raw   # the raw response — how to find a newly added window
+```
+
+The Claude mark is the original SVG path, parsed at launch by a small
+[path reader](Sources/ClaudeLogo.swift) and filled as an `NSBezierPath`, so it
+stays sharp at any size.
+
+## Troubleshooting
+
+**Pills say `no data`** — run `$BIN --dump`; it prints the underlying error.
+A `keychain item unavailable` message means the access prompt was denied: clear
+it with `Keychain Access → Claude Code-credentials → Access Control`, or just
+re-run `./install.sh` and choose Always Allow.
+
+**The keychain prompt keeps coming back** — expected after every rebuild, since
+ad-hoc signing gives the app a new identity each time.
+
+**Nothing on the Touch Bar** — check the app is running (`pgrep -x TokenBar`) and
+that `TouchBarServer` is too. An app that presents its own Touch Bar can hold it
+for up to 4 seconds before TokenBar re-asserts.
+
+**`esc` does nothing** — grant Accessibility in System Settings → Privacy &
+Security, then restart the app.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
