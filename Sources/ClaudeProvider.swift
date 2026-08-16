@@ -14,15 +14,17 @@ enum ClaudeProvider: UsageSource {
 
     private static let endpoint = URL(string: "https://api.anthropic.com/api/oauth/usage")!
     private static let refreshInterval: TimeInterval = 60
+    private static let maxBackoff: TimeInterval = 15 * 60
 
-    static let cacheURL = FileManager.default
-        .homeDirectoryForCurrentUser.appendingPathComponent(".cache/tokenbar/claude-usage.json")
-    static let statuslineURL = FileManager.default
-        .homeDirectoryForCurrentUser.appendingPathComponent(".cache/tokenbar/claude.json")
+    static let cacheDirectory = FileManager.default
+        .homeDirectoryForCurrentUser.appendingPathComponent(".cache/tokenbar", isDirectory: true)
+    static let cacheURL = cacheDirectory.appendingPathComponent("claude-usage.json")
+    static let statuslineURL = cacheDirectory.appendingPathComponent("claude.json")
 
     /// Only ever touched from UsageStore's serial queue.
     private static var cached: Snapshot?
-    private static var lastAttempt: Date?
+    private static var nextAttempt: Date?
+    private static var backoff: TimeInterval = refreshInterval
     private(set) static var lastError: String?
 
     /// Windows in the order Claude Code lists them.
@@ -35,25 +37,41 @@ enum ClaudeProvider: UsageSource {
     ]
 
     static func read() -> Snapshot? {
-        if let lastAttempt, Date().timeIntervalSince(lastAttempt) < refreshInterval {
+        if let nextAttempt, Date() < nextAttempt {
             return cached ?? fallback()
         }
-        lastAttempt = Date()
 
         switch fetch() {
         case .success(let gauges):
             lastError = nil
+            backoff = refreshInterval
+            nextAttempt = Date().addingTimeInterval(refreshInterval)
+
             let snapshot = Snapshot(providerID: id, symbol: symbol, gauges: gauges,
                                     capturedAt: Date(), detail: nil)
             cached = snapshot
-            try? JSONSerialization
-                .data(withJSONObject: encode(gauges), options: [])
-                .write(to: cacheURL, options: .atomic)
+            persist(gauges)
             return snapshot
 
         case .failure(let error):
             lastError = String(describing: error)
+            // Retrying a rate limit or a dead token on the normal cadence just
+            // digs the hole deeper, so ease off until something changes.
+            backoff = min(backoff * 2, maxBackoff)
+            nextAttempt = Date().addingTimeInterval(max(error.retryAfter ?? 0, backoff))
             return cached ?? fallback()
+        }
+    }
+
+    private static func persist(_ gauges: [Gauge]) {
+        do {
+            try FileManager.default.createDirectory(at: cacheDirectory,
+                                                    withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: encode(gauges), options: [])
+                .write(to: cacheURL, options: .atomic)
+        } catch {
+            // The cache is only a nicety; losing it must not break the refresh.
+            lastError = "cache write failed: \(error.localizedDescription)"
         }
     }
 
@@ -62,14 +80,20 @@ enum ClaudeProvider: UsageSource {
     enum FetchError: Error, CustomStringConvertible {
         case keychain(String)
         case transport(String)
-        case http(Int, String)
+        case http(Int, String, retryAfter: TimeInterval?)
         case unparsable(String)
+
+        /// How long the server asked us to wait, when it said so.
+        var retryAfter: TimeInterval? {
+            if case .http(_, _, let seconds) = self { return seconds }
+            return nil
+        }
 
         var description: String {
             switch self {
             case .keychain(let m): return m
             case .transport(let m): return "request failed: \(m)"
-            case .http(let code, let body):
+            case .http(let code, let body, _):
                 return "HTTP \(code): \(body.prefix(200))"
             case .unparsable(let body):
                 return "no usage windows in response: \(body.prefix(200))"
@@ -114,13 +138,17 @@ enum ClaudeProvider: UsageSource {
 
         var payload: Data?
         var status = 0
+        var retryAfter: TimeInterval?
         var transportError: String?
         let done = DispatchSemaphore(value: 0)
 
         URLSession.shared.dataTask(with: request) { data, response, error in
             payload = data
-            status = (response as? HTTPURLResponse)?.statusCode ?? 0
             transportError = error?.localizedDescription
+            if let http = response as? HTTPURLResponse {
+                status = http.statusCode
+                retryAfter = (http.value(forHTTPHeaderField: "Retry-After")).flatMap(TimeInterval.init)
+            }
             done.signal()
         }.resume()
 
@@ -130,7 +158,9 @@ enum ClaudeProvider: UsageSource {
         if let transportError { return .failure(.transport(transportError)) }
 
         let body = payload.map { String(decoding: $0, as: UTF8.self) } ?? ""
-        guard (200..<300).contains(status) else { return .failure(.http(status, body)) }
+        guard (200..<300).contains(status) else {
+            return .failure(.http(status, body, retryAfter: retryAfter))
+        }
         return .success(body)
     }
 

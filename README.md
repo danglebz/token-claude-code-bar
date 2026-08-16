@@ -76,7 +76,9 @@ pkill -x TokenBar  # just stop it for now
 
 `GET https://api.anthropic.com/api/oauth/usage` — the endpoint behind Claude
 Code's own `/usage` screen — authenticated with the OAuth token from the
-`Claude Code-credentials` keychain item. Claude is polled once a minute.
+`Claude Code-credentials` keychain item, polled once a minute. A failed request
+backs off — doubling to a 15-minute ceiling, or waiting out `Retry-After` when
+the server sends one — so a rate limit or a dead token is not hammered.
 
 The response includes a self-describing `limits` array, which is what TokenBar
 renders:
