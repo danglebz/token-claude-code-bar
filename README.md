@@ -42,25 +42,40 @@ Built and verified on macOS 26.6.1 (Tahoe), Swift 6.3.
 ```sh
 git clone https://github.com/danglebz/token-claude-code-bar.git
 cd token-claude-code-bar
+./scripts/setup-signing.sh   # one-time — see "Signing" below
 ./install.sh
 ```
 
-The app itself installs as `TokenBar.app` — the short form is what the bundle,
-the login agent, and the command-line flags use.
-
-That builds the app into `~/Applications`, registers a login agent so it comes
-back after a restart, and installs a statusline fallback (see [Fallbacks](#fallbacks)).
-It backs up `~/.claude/settings.json` to `settings.json.bak-tokenbar` before
-touching it, and is safe to re-run after any change.
+That builds the app into `~/Applications` (as `TokenBar.app` — the short form is
+what the bundle, the login agent, and the command-line flags use), registers a
+login agent so it comes back after a restart, and installs a statusline fallback
+(see [Fallbacks](#fallbacks)). It backs up `~/.claude/settings.json` to
+`settings.json.bak-tokenbar` before touching it, and is safe to re-run after any
+change.
 
 On first refresh macOS asks for keychain access to read Claude Code's OAuth
-token — choose **Always Allow**. The app is ad-hoc signed, so every rebuild is a
-new identity and the prompt returns; a real signing identity would end that.
+token — choose **Always Allow**.
 
 ```sh
-./uninstall.sh    # removes the app, agent, and shim; restores the old statusline
+./uninstall.sh     # removes the app, agent, and shim; restores the old statusline
 pkill -x TokenBar  # just stop it for now
 ```
+
+### Signing
+
+`scripts/setup-signing.sh` creates a self-signed code-signing certificate. No
+Apple Developer account is involved, and it only has to run once.
+
+It matters because the fallback is ad-hoc signing, which derives the app's
+identity from a hash of the binary. Every rebuild then reads as a different app,
+and macOS asks for your login password all over again. Signing with a
+certificate pins the designated requirement to the certificate instead:
+
+```
+identifier "com.dabz.tokenbar" and certificate leaf = H"…"
+```
+
+That is identical across rebuilds, so a single Always Allow keeps working.
 
 ## Controls
 
@@ -164,8 +179,10 @@ A `keychain item unavailable` message means the access prompt was denied: clear
 it with `Keychain Access → Claude Code-credentials → Access Control`, or just
 re-run `./install.sh` and choose Always Allow.
 
-**The keychain prompt keeps coming back** — expected after every rebuild, since
-ad-hoc signing gives the app a new identity each time.
+**The keychain prompt keeps coming back** — you are on an ad-hoc signed build.
+Run `./scripts/setup-signing.sh`, then `./install.sh`, and answer Always Allow
+once more. Confirm it took with `codesign -dv ~/Applications/TokenBar.app`:
+the Authority line should read `TokenBar Self-Signed`, not `Signature=adhoc`.
 
 **Nothing on the Touch Bar** — check the app is running (`pgrep -x TokenBar`) and
 that `TouchBarServer` is too. An app that presents its own Touch Bar can hold it

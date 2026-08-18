@@ -35,5 +35,16 @@ swiftc -O -swift-version 5 \
     -o "$BIN" \
     "$ROOT"/Sources/*.swift
 
-codesign --force --sign - "$APP"
+# Ad-hoc signing derives the app's identity from a hash of the binary, so every
+# rebuild reads as a different app and the keychain re-prompts. Prefer the
+# stable self-signed identity when scripts/setup-signing.sh has created one.
+IDENTITY="TokenBar Self-Signed"
+if security find-identity -v -p codesigning 2>/dev/null | grep -qF "$IDENTITY"; then
+    codesign --force --sign "$IDENTITY" "$APP"
+    echo "signed as '$IDENTITY'"
+else
+    codesign --force --sign - "$APP"
+    echo "ad-hoc signed — run ./scripts/setup-signing.sh once to stop the"
+    echo "repeated keychain password prompts after every rebuild."
+fi
 echo "built $APP"
