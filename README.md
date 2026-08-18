@@ -79,11 +79,19 @@ That is identical across rebuilds, so a single Always Allow keeps working.
 
 ## Controls
 
+Left to right: the usage pills, then the system controls TokenBar displaced.
+
 | Control | Action |
 | --- | --- |
-| Tap a usage pill | refresh now |
+| usage pill | tap to refresh now |
+| `☀-` `☀+` | display brightness |
+| `⌨-` `⌨+` | keyboard backlight |
+| `🔈-` `🔈+` `🔇` | volume and mute |
 | `››` | hand the bar back to the front app for 10 seconds, then it returns on its own |
-| brightness, keyboard backlight, volume, mute | the system controls TokenBar displaces |
+
+`››` is the only way to reach an app's own Touch Bar controls, and the timeout
+is the only way back — nothing can summon TokenBar on demand, because the
+Control Strip button that would do it is what macOS 26 no longer allows.
 
 ## How it works
 
@@ -176,7 +184,12 @@ BIN=./build/TokenBar.app/Contents/MacOS/TokenBar
 $BIN --dump                # what the strip would show, with data age
 $BIN --probe-usage         # just the API call, parsed
 $BIN --probe-usage --raw   # the raw response — how to find a newly added window
+$BIN --probe-controls      # which system controls work, and what is blocking them
 ```
+
+`--probe-controls` is the quickest way to tell a bug from a missing permission:
+volume needs no grant, so volume working while brightness does not means
+Accessibility is off, not that the code is broken.
 
 The Claude mark is the original SVG path, parsed at launch by a small
 [path reader](Sources/ClaudeLogo.swift) and filled as an `NSBezierPath`, so it
