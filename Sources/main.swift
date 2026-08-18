@@ -47,6 +47,19 @@ if CommandLine.arguments.contains("--probe-usage") {
     exit(0)
 }
 
+/// `TokenBar --probe-controls` reports whether each system control can actually
+/// do its job. Brightness and Escape are gated on Accessibility; volume is not.
+if CommandLine.arguments.contains("--probe-controls") {
+    print("Accessibility trusted: \(Keyboard.isTrusted ? "yes" : "NO — esc, brightness and keyboard light will do nothing")")
+    print("Volume: \(Volume.describe())")
+    print("Brightness / keyboard light: media keys, \(Brightness.isAvailable ? "ready" : "blocked by Accessibility")")
+    if !Keyboard.isTrusted {
+        print("\nGrant it in System Settings → Privacy & Security → Accessibility,")
+        print("then restart the app: pkill -x TokenBar && open ~/Applications/TokenBar.app")
+    }
+    exit(Keyboard.isTrusted ? 0 : 1)
+}
+
 /// `TokenBar --dump` prints what the Touch Bar would show and exits — the way to
 /// check the provider without squinting at a 30pt strip.
 if CommandLine.arguments.contains("--dump") {

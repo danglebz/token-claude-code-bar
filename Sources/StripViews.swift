@@ -16,10 +16,10 @@ private enum Metrics {
     /// end — with the usual four, each one gets room to breathe.
     static func pill(for count: Int) -> CGFloat {
         switch count {
-        case ...3: return 156
-        case 4: return 142
-        case 5: return 120
-        default: return 104
+        case ...3: return 128
+        case 4: return 118
+        case 5: return 104
+        default: return 94
         }
     }
 

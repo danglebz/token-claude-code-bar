@@ -15,6 +15,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         static let brightnessUp = NSTouchBarItem.Identifier("com.dabz.tokenbar.brightness.up")
         static let volumeDown = NSTouchBarItem.Identifier("com.dabz.tokenbar.volume.down")
         static let volumeUp = NSTouchBarItem.Identifier("com.dabz.tokenbar.volume.up")
+        static let keyboardDown = NSTouchBarItem.Identifier("com.dabz.tokenbar.keyboard.down")
+        static let keyboardUp = NSTouchBarItem.Identifier("com.dabz.tokenbar.keyboard.up")
         static let mute = NSTouchBarItem.Identifier("com.dabz.tokenbar.mute")
         static let yield = NSTouchBarItem.Identifier("com.dabz.tokenbar.yield")
     }
@@ -23,9 +25,19 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     /// we re-assert on a slow timer as well as on every app switch.
     private static let reassertInterval: TimeInterval = 4
 
+    /// Every system control is pinned to this width. Left to size themselves the
+    /// eight of them overflow the bar, and anything past the right edge simply
+    /// cannot be tapped.
+    private static let controlWidth: CGFloat = 46
+
     /// How long the bar stands down when the user taps Yield, so an app's own
     /// Touch Bar controls are reachable without quitting TokenBar.
-    private static let yieldDuration: TimeInterval = 30
+    ///
+    /// Nothing else can summon TokenBar back — a Control Strip button would be
+    /// the obvious way and macOS 26 does not allow one — so this timeout is the
+    /// only route back. Long enough to use the app's controls, short enough that
+    /// waiting never feels like the bar is gone for good.
+    private static let yieldDuration: TimeInterval = 15
 
     var onRefresh: (() -> Void)?
 
@@ -51,6 +63,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         bar.defaultItemIdentifiers = [
             ItemID.escape, ItemID.usage, .flexibleSpace,
             ItemID.brightnessDown, ItemID.brightnessUp,
+            ItemID.keyboardDown, ItemID.keyboardUp,
             ItemID.volumeDown, ItemID.volumeUp, ItemID.mute,
             ItemID.yield,
         ]
@@ -115,25 +128,31 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             return button(identifier, title: "esc", action: #selector(escapeTapped), width: 54)
 
         case ItemID.brightnessDown:
-            return button(identifier, symbol: "sun.min", action: #selector(brightnessDown))
+            return button(identifier, symbol: "sun.min", title: "☀-", action: #selector(brightnessDown))
 
         case ItemID.brightnessUp:
-            return button(identifier, symbol: "sun.max", action: #selector(brightnessUp))
+            return button(identifier, symbol: "sun.max", title: "☀+", action: #selector(brightnessUp))
+
+        case ItemID.keyboardDown:
+            return button(identifier, symbol: "light.min", title: "⌨-", action: #selector(keyboardLightDown))
+
+        case ItemID.keyboardUp:
+            return button(identifier, symbol: "light.max", title: "⌨+", action: #selector(keyboardLightUp))
 
         case ItemID.volumeDown:
-            return button(identifier, symbol: "speaker.wave.1", action: #selector(volumeDown))
+            return button(identifier, symbol: "speaker.wave.1", title: "🔈-", action: #selector(volumeDown))
 
         case ItemID.volumeUp:
-            return button(identifier, symbol: "speaker.wave.3", action: #selector(volumeUp))
+            return button(identifier, symbol: "speaker.wave.3", title: "🔈+", action: #selector(volumeUp))
 
         case ItemID.mute:
-            let item = button(identifier, symbol: "speaker.slash", action: #selector(muteTapped))
+            let item = button(identifier, symbol: "speaker.slash", title: "🔇", action: #selector(muteTapped))
             muteButton = item.view as? NSButton
             refreshMuteIcon()
             return item
 
         case ItemID.yield:
-            return button(identifier, symbol: "chevron.right.2", action: #selector(yieldTapped))
+            return button(identifier, symbol: "chevron.right.2", title: "››", action: #selector(yieldTapped))
 
         default:
             return nil
@@ -149,7 +168,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         } else {
             button = NSButton(title: title ?? symbol ?? "?", target: self, action: action)
         }
-        if let width { button.widthAnchor.constraint(equalToConstant: width).isActive = true }
+        button.widthAnchor.constraint(equalToConstant: width ?? Self.controlWidth).isActive = true
         item.view = button
         return item
     }
@@ -160,8 +179,10 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     @objc private func escapeTapped() { Keyboard.pressEscape() }
-    @objc private func brightnessDown() { Brightness.step(-1.0 / 16) }
-    @objc private func brightnessUp() { Brightness.step(1.0 / 16) }
+    @objc private func brightnessDown() { Brightness.step(-1) }
+    @objc private func brightnessUp() { Brightness.step(1) }
+    @objc private func keyboardLightDown() { KeyboardLight.step(-1) }
+    @objc private func keyboardLightUp() { KeyboardLight.step(1) }
     @objc private func volumeDown() { Volume.step(-1.0 / 16) }
     @objc private func volumeUp() { Volume.step(1.0 / 16) }
 

@@ -82,7 +82,7 @@ That is identical across rebuilds, so a single Always Allow keeps working.
 | Control | Action |
 | --- | --- |
 | Tap a usage pill | refresh now |
-| `››` | hand the bar back to the front app for 30 seconds |
+| `››` | hand the bar back to the front app for 15 seconds, then it returns on its own |
 | `esc`, brightness, volume, mute | the system controls TokenBar displaces |
 
 ## How it works
