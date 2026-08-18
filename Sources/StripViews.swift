@@ -9,15 +9,15 @@ let trackedProviders: [(id: String, symbol: String)] = [
 private enum Metrics {
     static let gap: CGFloat = 8
     /// Session, weekly, and however many per-model weeklies the account has.
-    /// Five is what fits alongside esc and the system buttons.
+    /// Five is what fits alongside the system buttons.
     static let maxPills = 5
 
     /// Spend the spare width on fewer pills rather than leaving a gap at the
     /// end — with the usual four, each one gets room to breathe.
     static func pill(for count: Int) -> CGFloat {
         switch count {
-        case ...3: return 128
-        case 4: return 118
+        case ...3: return 140
+        case 4: return 126
         case 5: return 104
         default: return 94
         }

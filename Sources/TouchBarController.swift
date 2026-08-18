@@ -9,7 +9,6 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private static let trayID = NSTouchBarItem.Identifier("com.dabz.tokenbar.tray")
 
     private enum ItemID {
-        static let escape = NSTouchBarItem.Identifier("com.dabz.tokenbar.escape")
         static let usage = NSTouchBarItem.Identifier("com.dabz.tokenbar.usage")
         static let brightnessDown = NSTouchBarItem.Identifier("com.dabz.tokenbar.brightness.down")
         static let brightnessUp = NSTouchBarItem.Identifier("com.dabz.tokenbar.brightness.up")
@@ -37,7 +36,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     /// the obvious way and macOS 26 does not allow one — so this timeout is the
     /// only route back. Long enough to use the app's controls, short enough that
     /// waiting never feels like the bar is gone for good.
-    private static let yieldDuration: TimeInterval = 15
+    private static let yieldDuration: TimeInterval = 10
 
     var onRefresh: (() -> Void)?
 
@@ -61,7 +60,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         let bar = NSTouchBar()
         bar.delegate = self
         bar.defaultItemIdentifiers = [
-            ItemID.escape, ItemID.usage, .flexibleSpace,
+            ItemID.usage, .flexibleSpace,
             ItemID.brightnessDown, ItemID.brightnessUp,
             ItemID.keyboardDown, ItemID.keyboardUp,
             ItemID.volumeDown, ItemID.volumeUp, ItemID.mute,
@@ -124,9 +123,6 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             item.view = usageView
             return item
 
-        case ItemID.escape:
-            return button(identifier, title: "esc", action: #selector(escapeTapped), width: 54)
-
         case ItemID.brightnessDown:
             return button(identifier, symbol: "sun.min", title: "☀-", action: #selector(brightnessDown))
 
@@ -178,7 +174,6 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         muteButton?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "mute")
     }
 
-    @objc private func escapeTapped() { Keyboard.pressEscape() }
     @objc private func brightnessDown() { Brightness.step(-1) }
     @objc private func brightnessUp() { Brightness.step(1) }
     @objc private func keyboardLightDown() { KeyboardLight.step(-1) }

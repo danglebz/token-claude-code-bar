@@ -3,8 +3,8 @@ import CoreAudio
 
 /// Taking over the Touch Bar means taking responsibility for the controls it
 /// displaced. Each one here talks to the lowest-level API that does the job
-/// without asking the user for a permission grant — only Escape needs one,
-/// because synthesising a keystroke is the only way to deliver it.
+/// without asking the user for a permission grant. Only the two brightness pairs
+/// need one, because they are delivered as synthesised key events.
 
 /// Brightness goes through the media keys rather than an API.
 ///
@@ -17,8 +17,8 @@ enum Brightness {
     private static let up: Int32 = 2    // NX_KEYTYPE_BRIGHTNESS_UP
     private static let down: Int32 = 3  // NX_KEYTYPE_BRIGHTNESS_DOWN
 
-    /// Shares the Accessibility grant with Escape — synthesising either one is
-    /// the same privileged operation.
+    /// Synthesising a key event is privileged, so this shares the Accessibility
+    /// grant with the keyboard backlight.
     static var isAvailable: Bool { Keyboard.isTrusted }
 
     static func step(_ delta: Float) {
@@ -131,10 +131,8 @@ enum Volume {
 }
 
 enum Keyboard {
-    static let escapeKeyCode: CGKeyCode = 53
-
-    /// Posting to another app's event stream is exactly what Accessibility
-    /// gates, so Escape is the one control that needs a grant.
+    /// Posting into another app's event stream is exactly what Accessibility
+    /// gates, so the media-key controls are the ones that need a grant.
     static var isTrusted: Bool { AXIsProcessTrusted() }
 
     private static var didPrompt = false
@@ -147,15 +145,6 @@ enum Keyboard {
         didPrompt = true
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
         _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
-    }
-
-    static func pressEscape() {
-        guard isTrusted else { requestTrust(); return }
-        let source = CGEventSource(stateID: .hidSystemState)
-        CGEvent(keyboardEventSource: source, virtualKey: escapeKeyCode, keyDown: true)?
-            .post(tap: .cghidEventTap)
-        CGEvent(keyboardEventSource: source, virtualKey: escapeKeyCode, keyDown: false)?
-            .post(tap: .cghidEventTap)
     }
 
     /// Media keys are not ordinary keystrokes — they travel as NSSystemDefined

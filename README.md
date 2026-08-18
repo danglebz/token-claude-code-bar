@@ -82,8 +82,8 @@ That is identical across rebuilds, so a single Always Allow keeps working.
 | Control | Action |
 | --- | --- |
 | Tap a usage pill | refresh now |
-| `››` | hand the bar back to the front app for 15 seconds, then it returns on its own |
-| `esc`, brightness, volume, mute | the system controls TokenBar displaces |
+| `››` | hand the bar back to the front app for 10 seconds, then it returns on its own |
+| brightness, keyboard backlight, volume, mute | the system controls TokenBar displaces |
 
 ## How it works
 
@@ -144,11 +144,21 @@ back the controls it displaced:
 | Control | Implemented with | Needs permission |
 | --- | --- | --- |
 | Volume, mute | CoreAudio `kAudioDevicePropertyVolumeScalar` on the default output device | no |
-| Brightness | `DisplayServicesSetBrightness` via `dlsym` | no |
-| Escape | a synthesised `CGEvent` keystroke | **Accessibility** |
+| Display brightness | synthesised `NX_KEYTYPE_BRIGHTNESS_UP/DOWN` media key | **Accessibility** |
+| Keyboard backlight | synthesised `NX_KEYTYPE_ILLUMINATION_UP/DOWN` media key | **Accessibility** |
 
-Only Escape needs a grant, because delivering a keystroke to another app is
-exactly what Accessibility gates. The first tap prompts for it.
+Brightness goes through the media keys because neither direct API works on
+Apple Silicon: `DisplayServicesGetBrightness` returns error 1000 for the
+built-in display, and `CoreDisplay_Display_SetUserBrightness` accepts a value
+and changes nothing. Synthesising the key is what is left, and it inherits the
+system's brightness curve and on-screen HUD for free — at the cost of an
+Accessibility grant, since posting into another app's event stream is exactly
+what that permission gates. The first tap prompts for it, once per run.
+
+There is no Escape key on the bar, because the 2020 models this was built on
+have a hardware one. The 2016–2019 Touch Bar models do not, and on those it is
+worth adding back: one entry in `defaultItemIdentifiers` and a `Keyboard` call
+posting virtual key 53.
 
 Front apps re-present their own Touch Bar when they activate, so TokenBar
 re-asserts on every `didActivateApplication` and again on a 4-second timer.
@@ -188,8 +198,11 @@ the Authority line should read `TokenBar Self-Signed`, not `Signature=adhoc`.
 that `TouchBarServer` is too. An app that presents its own Touch Bar can hold it
 for up to 4 seconds before TokenBar re-asserts.
 
-**`esc` does nothing** — grant Accessibility in System Settings → Privacy &
-Security, then restart the app.
+**Brightness or keyboard backlight does nothing** — run
+`$BIN --probe-controls`. If it reports Accessibility as `NO`, switch TokenBar on
+in System Settings → Privacy & Security → Accessibility, then restart the app
+with `pkill -x TokenBar`. Volume never needs the grant, so volume working while
+brightness does not is the signature of exactly this.
 
 ## License
 
