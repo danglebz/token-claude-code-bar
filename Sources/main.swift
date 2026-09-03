@@ -74,7 +74,8 @@ if CommandLine.arguments.contains("--dump") {
                 reason = " — \(error)"
             }
             if provider.id == CodexProvider.id {
-                reason = " — no session log under \(CodexProvider.home.path)"
+                reason = CodexProvider.lastSkipReason.map { " — \($0)" }
+                    ?? " — no session log under \(CodexProvider.home.path)"
             }
             print("\(provider.symbol) \(provider.id): no data\(reason)")
             continue

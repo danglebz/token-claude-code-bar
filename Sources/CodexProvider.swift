@@ -54,9 +54,22 @@ enum CodexProvider: UsageSource {
 
             // The event's own timestamp beats the file's mtime — the file is
             // touched by writes that carry no rate-limit update.
+            // Session logs carry no account id, so a log left behind by a
+            // previous login is indistinguishable from a current one — except
+            // for the plan it recorded. When that disagrees with the signed-in
+            // account, the numbers belong to somebody else and showing them
+            // under this account's name would be worse than showing nothing.
+            let loggedPlan = limits["plan_type"] as? String
+            if let loggedPlan, let currentPlan = account()?.plan, loggedPlan != currentPlan {
+                lastSkipReason = "newest log is from a \(loggedPlan) account, "
+                    + "but \(account()?.email ?? "the current account") is on \(currentPlan)"
+                return nil
+            }
+            lastSkipReason = nil
+
             let captured = (root["timestamp"] as? String).flatMap(ISO8601.parse) ?? modified(file)
             return Snapshot(providerID: id, symbol: symbol, gauges: gauges,
-                            capturedAt: captured, detail: limits["plan_type"] as? String)
+                            capturedAt: captured, detail: loggedPlan)
         }
         return nil
     }
@@ -92,9 +105,14 @@ enum CodexProvider: UsageSource {
             ?? .distantPast
     }
 
-    /// Which account these numbers belong to, for `--dump`. The id token is a
-    /// JWT whose payload carries the signed-in email; only that claim is read.
-    static func accountEmail() -> String? {
+    struct Account {
+        let email: String?
+        let plan: String?
+    }
+
+    /// Who is signed in, from the id token's payload. It is a JWT; only the
+    /// identifying claims are read, never the signature or the token itself.
+    static func account() -> Account? {
         guard let data = try? Data(contentsOf: home.appendingPathComponent("auth.json")),
               let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let tokens = root["tokens"] as? [String: Any],
@@ -111,8 +129,16 @@ enum CodexProvider: UsageSource {
         guard let decoded = Data(base64Encoded: payload),
               let claims = (try? JSONSerialization.jsonObject(with: decoded)) as? [String: Any]
         else { return nil }
-        return claims["email"] as? String
+
+        let auth = claims["https://api.openai.com/auth"] as? [String: Any]
+        return Account(email: claims["email"] as? String,
+                       plan: auth?["chatgpt_plan_type"] as? String)
     }
+
+    static func accountEmail() -> String? { account()?.email }
+
+    /// Why the newest log was rejected, for `--dump`.
+    private(set) static var lastSkipReason: String?
 }
 
 enum FileTail {
