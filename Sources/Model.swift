@@ -12,6 +12,14 @@ struct Gauge: Equatable {
         guard secs > 0 else { return "now" }
         return Format.duration(secs)
     }
+
+    /// Coarser form for pills too narrow for the full countdown.
+    var shortResetText: String? {
+        guard let resetsAt else { return nil }
+        let secs = resetsAt.timeIntervalSinceNow
+        guard secs > 0 else { return "now" }
+        return Format.duration(secs, coarse: true)
+    }
 }
 
 /// Everything TokenBar knows about one provider at a moment in time.
@@ -30,16 +38,17 @@ struct Snapshot: Equatable {
 }
 
 enum Format {
-    /// Compact countdown that always fits a Touch Bar pill: 3d, 4h12m, 47m, 30s.
-    static func duration(_ seconds: TimeInterval) -> String {
+    /// Compact countdown: 3d, 4h12m, 47m, 30s. `coarse` keeps only the leading
+    /// unit, for pills where the full form does not fit.
+    static func duration(_ seconds: TimeInterval, coarse: Bool = false) -> String {
         let s = Int(seconds.rounded())
         if s >= 86_400 {
             let d = s / 86_400, h = (s % 86_400) / 3600
-            return h > 0 ? "\(d)d\(h)h" : "\(d)d"
+            return h > 0 && !coarse ? "\(d)d\(h)h" : "\(d)d"
         }
         if s >= 3600 {
             let h = s / 3600, m = (s % 3600) / 60
-            return m > 0 ? "\(h)h\(m)m" : "\(h)h"
+            return m > 0 && !coarse ? "\(h)h\(m)m" : "\(h)h"
         }
         if s >= 60 { return "\(s / 60)m" }
         return "\(s)s"
@@ -83,11 +92,13 @@ enum ISO8601 {
 }
 
 enum Palette {
-    /// Clay is the resting colour, so the bar reads as Claude's rather than as
-    /// a status light. Escalation is held back until it means something.
-    static func fill(for percent: Double) -> NSColor {
+    /// Each provider rests in its own brand colour, so a bar reads as whose it
+    /// is rather than as a status light. Escalation is held back until it means
+    /// something, and then it overrides the brand — a warning that stayed
+    /// on-brand would not be a warning.
+    static func fill(for percent: Double, base: NSColor) -> NSColor {
         switch percent {
-        case ..<75: return ClaudeLogo.clay
+        case ..<75: return base
         case ..<90: return NSColor.systemYellow
         default: return NSColor.systemRed
         }

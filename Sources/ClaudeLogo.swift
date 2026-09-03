@@ -40,8 +40,8 @@ enum ClaudeLogo {
 }
 
 /// Just enough of the SVG path grammar for the shapes we ship: moves, lines,
-/// horizontal and vertical lines, cubic curves, and close — in both absolute
-/// and relative forms, including implicit repeats.
+/// horizontal and vertical lines, cubic and quadratic curves, and close — in
+/// both absolute and relative forms, including implicit repeats.
 enum SVGPath {
     static func parse(_ data: String) -> NSBezierPath {
         let path = NSBezierPath()
@@ -95,6 +95,22 @@ enum SVGPath {
                 let control1 = absolute(x1, y1)
                 let control2 = absolute(x2, y2)
                 current = absolute(x, y)
+                path.curve(to: current, controlPoint1: control1, controlPoint2: control2)
+
+            case "q":
+                guard let cx = reader.number(), let cy = reader.number(),
+                      let x = reader.number(), let y = reader.number() else { break }
+                // AppKit has no quadratic segment, so raise it to a cubic:
+                // the equivalent controls sit two thirds of the way from each
+                // endpoint towards the quadratic's single control point.
+                let control = absolute(cx, cy)
+                let start = current
+                let end = absolute(x, y)
+                let control1 = CGPoint(x: start.x + 2 / 3.0 * (control.x - start.x),
+                                       y: start.y + 2 / 3.0 * (control.y - start.y))
+                let control2 = CGPoint(x: end.x + 2 / 3.0 * (control.x - end.x),
+                                       y: end.y + 2 / 3.0 * (control.y - end.y))
+                current = end
                 path.curve(to: current, controlPoint1: control1, controlPoint2: control2)
 
             case "z":

@@ -16,7 +16,24 @@ enum Pill {
     /// else gets a glyph, so the two never look like the same source.
     enum Mark {
         case claude
+        case codex
         case glyph(String)
+
+        /// The colour this provider's bar rests in.
+        var accent: NSColor {
+            switch self {
+            case .claude: return ClaudeLogo.clay
+            case .codex: return CodexLogo.solid
+            case .glyph: return .systemGray
+            }
+        }
+
+        /// Codex's mark is a gradient, so its bar is too. Claude's mark is one
+        /// flat colour, so a gradient there would match nothing.
+        var barGradient: NSGradient? {
+            guard case .codex = self else { return nil }
+            return CodexLogo.barGradient
+        }
     }
 
     struct Content {
@@ -24,6 +41,7 @@ enum Pill {
         var leading: String          // "5h" — the mark is drawn before it
         var value: String            // "42%"
         var trailing: String?        // "1h12m"
+        var shortTrailing: String?   // "1h" — used when the full form overflows
         var percent: Double?         // nil = no data
         var dimmed: Bool = false     // stale snapshot
     }
@@ -34,7 +52,8 @@ enum Pill {
         Palette.track.setFill()
         body.fill()
 
-        let accent = content.percent.map(Palette.fill(for:)) ?? Palette.dimLabel
+        let accent = content.percent.map { Palette.fill(for: $0, base: content.mark.accent) }
+            ?? Palette.dimLabel
         let alpha: CGFloat = content.dimmed ? 0.4 : 1
 
         if let percent = content.percent {
@@ -46,10 +65,20 @@ enum Pill {
 
             let filled = track.width * CGFloat(min(max(percent, 0), 100) / 100)
             if filled > 0 {
-                accent.withAlphaComponent(alpha).setFill()
-                NSBezierPath(roundedRect: CGRect(x: track.minX, y: track.minY,
-                                                 width: max(filled, 3), height: track.height),
-                             xRadius: 1.5, yRadius: 1.5).fill()
+                let bar = NSBezierPath(roundedRect: CGRect(x: track.minX, y: track.minY,
+                                                          width: max(filled, 3), height: track.height),
+                                       xRadius: 1.5, yRadius: 1.5)
+                // The brand gradient only survives while the bar is resting in
+                // it; a warning colour has to be unmistakable, not decorative.
+                if percent < 75, let gradient = content.mark.barGradient {
+                    ctx.saveGState()
+                    ctx.setAlpha(alpha)
+                    gradient.draw(in: bar, angle: 0)
+                    ctx.restoreGState()
+                } else {
+                    accent.withAlphaComponent(alpha).setFill()
+                    bar.fill()
+                }
             }
         }
 
@@ -61,9 +90,11 @@ enum Pill {
         let leading = run(content.leading, size: 10, weight: .medium, color: dim)
         let value = run(content.value, size: 13, weight: .semibold,
                         color: valueColor.withAlphaComponent(alpha))
-        var trailing = content.trailing.map {
-            run($0, size: 9.5, weight: .regular, color: dim.withAlphaComponent(content.dimmed ? 0.3 : 0.45))
+        func trailingRun(_ text: String) -> NSAttributedString {
+            run(text, size: 9.5, weight: .regular,
+                color: dim.withAlphaComponent(content.dimmed ? 0.3 : 0.45))
         }
+        var trailing = content.trailing.map(trailingRun)
 
         // Mark and label pinned left, number pinned right: the gap between them
         // grows with the pill instead of everything bunching up in the middle.
@@ -75,7 +106,12 @@ enum Pill {
             markSize + markGap + leading.size().width + gap + value.size().width
                 + (trailing.map { $0.size().width + gap } ?? 0)
         }
-        // The reset countdown is the first thing to go when space runs out.
+        // Shorten the countdown before dropping it — a pill with no reset time
+        // beside pills that have one looks like missing data rather than a
+        // layout decision.
+        if widths() > available, let short = content.shortTrailing {
+            trailing = trailingRun(short)
+        }
         if widths() > available { trailing = nil }
 
         // Text sits in the band above the progress bar, not centred on the
@@ -92,6 +128,8 @@ enum Pill {
         switch content.mark {
         case .claude:
             ClaudeLogo.draw(in: markRect, color: ClaudeLogo.clay.withAlphaComponent(markAlpha))
+        case .codex:
+            CodexLogo.draw(in: markRect, alpha: markAlpha)
         case .glyph(let text):
             run(text, size: 12, weight: .medium,
                 color: NSColor.white.withAlphaComponent(markAlpha * 0.8))
@@ -109,6 +147,14 @@ enum Pill {
         ctx.restoreGState()
     }
 
+    private static func mark(for providerID: String) -> Mark {
+        switch providerID {
+        case ClaudeProvider.id: return .claude
+        case CodexProvider.id: return .codex
+        default: return .glyph("•")
+        }
+    }
+
     private static func run(_ s: String, size: CGFloat, weight: NSFont.Weight, color: NSColor) -> NSAttributedString {
         NSAttributedString(string: s, attributes: [
             .font: NSFont.systemFont(ofSize: size, weight: weight),
@@ -118,10 +164,11 @@ enum Pill {
 
     /// One pill per usage window, with its reset countdown.
     static func detailed(_ snapshot: Snapshot, gauge: Gauge) -> Content {
-        Content(mark: snapshot.providerID == ClaudeProvider.id ? .claude : .glyph(snapshot.symbol),
+        Content(mark: mark(for: snapshot.providerID),
                 leading: gauge.label,
                 value: "\(Int(gauge.percent.rounded()))%",
                 trailing: gauge.resetText.map { "↻\($0)" },
+                shortTrailing: gauge.shortResetText.map { "↻\($0)" },
                 percent: gauge.percent,
                 dimmed: snapshot.isStale)
     }

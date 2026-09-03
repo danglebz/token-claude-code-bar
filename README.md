@@ -11,18 +11,22 @@ numbers where you already look: below the screen, always on, no keystroke.
 ## What it shows
 
 One pill per usage window, straight from your accounts. The mark on the left
-says which tool it belongs to — the Claude spark, or a hexagon for Codex.
+says which tool it belongs to, and the bar underneath rests in that tool's own
+colour — Claude's clay, or Codex's purple-to-blue ramp.
 
-| Pill | Window |
-| --- | --- |
-| ✳ `5h` | Claude's rolling session limit |
-| ✳ `7d` | Claude's weekly limit across all models |
-| ✳ `Fable`, `Opus`, … | Claude's per-model weekly limits, when your plan has them |
-| ⬡ `7d` | Codex's window, plus a second one on plans that have it |
+| Mark | Pill | Window |
+| --- | --- | --- |
+| Claude | `5h` | the rolling session limit |
+| Claude | `7d` | the weekly limit across all models |
+| Claude | `Fable`, `Opus`, … | per-model weekly limits, when your plan has them |
+| Codex | `5h` | the session window, on plans that have one |
+| Codex | `7d` | the weekly window |
 
 Each pill carries the percentage used, a bar, and the countdown to that
-window's reset. The bar sits in Claude's clay up to 75%, turns amber at 75%,
-and red at 90% — colour changes only when it means something.
+window's reset. Brand colour holds until 75%, then the bar turns amber, and red
+at 90% — a warning that stayed on-brand would not be a warning. When a pill is
+too narrow for the full countdown it coarsens (`4h34m` becomes `4h`) rather than
+dropping it, so a missing reset time never gets mistaken for missing data.
 
 Windows are discovered from the response, so a limit that Anthropic adds later
 appears on its own without a code change.
@@ -128,7 +132,6 @@ not inherit your shell, so in practice it reads `~/.codex`. `--dump` prints the
 account it actually read, because usage numbers mean nothing if you believed a
 different account was signed in.
 
-
 ### Fallbacks
 
 If the keychain prompt is denied or the token has expired, TokenBar falls back to
@@ -209,9 +212,13 @@ $BIN --probe-controls      # which system controls work, and what is blocking th
 volume needs no grant, so volume working while brightness does not means
 Accessibility is off, not that the code is broken.
 
-The Claude mark is the original SVG path, parsed at launch by a small
-[path reader](Sources/ClaudeLogo.swift) and filled as an `NSBezierPath`, so it
-stays sharp at any size.
+Both marks are the original SVG paths, parsed at launch by a small
+[path reader](Sources/ClaudeLogo.swift) and filled as `NSBezierPath`s, so they
+stay sharp at any size. It covers the subset those two logos use — moves, lines,
+horizontal and vertical lines, cubic and quadratic curves, close — in absolute
+and relative forms, with implicit repeats. Codex's gradient is reproduced with
+`NSGradient`, vertically on the mark and horizontally on the bar, where three
+points of height leave no room for the original direction to show.
 
 ## Troubleshooting
 
