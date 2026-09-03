@@ -12,7 +12,15 @@ enum Pill {
 
     static let markSize: CGFloat = 11
 
+    /// Which provider a pill belongs to. Claude gets its real mark; anything
+    /// else gets a glyph, so the two never look like the same source.
+    enum Mark {
+        case claude
+        case glyph(String)
+    }
+
     struct Content {
+        var mark: Mark = .claude
         var leading: String          // "5h" — the mark is drawn before it
         var value: String            // "42%"
         var trailing: String?        // "1h12m"
@@ -78,9 +86,17 @@ enum Pill {
         }
 
         ctx.saveGState()
-        ClaudeLogo.draw(in: CGRect(x: rect.minX + inset, y: band.midY - markSize / 2,
-                                   width: markSize, height: markSize),
-                        color: ClaudeLogo.clay.withAlphaComponent(content.dimmed ? 0.35 : 0.95))
+        let markRect = CGRect(x: rect.minX + inset, y: band.midY - markSize / 2,
+                              width: markSize, height: markSize)
+        let markAlpha: CGFloat = content.dimmed ? 0.35 : 0.95
+        switch content.mark {
+        case .claude:
+            ClaudeLogo.draw(in: markRect, color: ClaudeLogo.clay.withAlphaComponent(markAlpha))
+        case .glyph(let text):
+            run(text, size: 12, weight: .medium,
+                color: NSColor.white.withAlphaComponent(markAlpha * 0.8))
+                .draw(at: CGPoint(x: markRect.minX, y: band.midY - 7))
+        }
         draw(leading, atX: rect.minX + inset + markSize + markGap)
 
         var x = rect.maxX - inset
@@ -102,7 +118,8 @@ enum Pill {
 
     /// One pill per usage window, with its reset countdown.
     static func detailed(_ snapshot: Snapshot, gauge: Gauge) -> Content {
-        Content(leading: gauge.label,
+        Content(mark: snapshot.providerID == ClaudeProvider.id ? .claude : .glyph(snapshot.symbol),
+                leading: gauge.label,
                 value: "\(Int(gauge.percent.rounded()))%",
                 trailing: gauge.resetText.map { "↻\($0)" },
                 percent: gauge.percent,

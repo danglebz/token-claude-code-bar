@@ -1,6 +1,6 @@
 # Token Claude Code Bar
 
-Claude Code usage limits, live on the MacBook Pro Touch Bar.
+Claude Code and Codex usage limits, live on the MacBook Pro Touch Bar.
 
 ![Token Claude Code Bar on the Touch Bar](docs/touchbar.png)
 
@@ -10,13 +10,15 @@ numbers where you already look: below the screen, always on, no keystroke.
 
 ## What it shows
 
-One pill per usage window, straight from your account:
+One pill per usage window, straight from your accounts. The mark on the left
+says which tool it belongs to — the Claude spark, or a hexagon for Codex.
 
 | Pill | Window |
 | --- | --- |
-| `5h` | the rolling session limit |
-| `7d` | the weekly limit across all models |
-| `Fable`, `Opus`, … | per-model weekly limits, when your plan has them |
+| ✳ `5h` | Claude's rolling session limit |
+| ✳ `7d` | Claude's weekly limit across all models |
+| ✳ `Fable`, `Opus`, … | Claude's per-model weekly limits, when your plan has them |
+| ⬡ `7d` | Codex's window, plus a second one on plans that have it |
 
 Each pill carries the percentage used, a bar, and the countdown to that
 window's reset. The bar sits in Claude's clay up to 75%, turns amber at 75%,
@@ -34,6 +36,7 @@ appears on its own without a code change.
   needed.
 - Claude Code signed in with a **Claude.ai subscription**. The usage endpoint is
   OAuth-only, so API-key setups have nothing to report.
+- Codex is optional. Its pill simply says `no data` when no session log exists.
 
 Built and verified on macOS 26.6.1 (Tahoe), Swift 6.3.
 
@@ -97,20 +100,34 @@ Control Strip button that would do it is what macOS 26 no longer allows.
 
 ### Where the numbers come from
 
-`GET https://api.anthropic.com/api/oauth/usage` — the endpoint behind Claude
-Code's own `/usage` screen — authenticated with the OAuth token from the
-`Claude Code-credentials` keychain item, polled once a minute. A failed request
-backs off — doubling to a 15-minute ceiling, or waiting out `Retry-After` when
-the server sends one — so a rate limit or a dead token is not hammered.
+**Claude** — `GET https://api.anthropic.com/api/oauth/usage`, the endpoint behind
+Claude Code's own `/usage` screen, authenticated with the OAuth token from the
+`Claude Code-credentials` keychain item and polled once a minute. A failed
+request backs off — doubling to a 15-minute ceiling, or waiting out
+`Retry-After` when the server sends one — so a rate limit or a dead token is not
+hammered.
 
-The response includes a self-describing `limits` array, which is what TokenBar
-renders:
+Its response carries a self-describing `limits` array, which is what the Claude
+pills render — so a window Anthropic adds later shows up without a code change:
 
 ```json
 { "kind": "weekly_scoped", "percent": 24,
   "resets_at": "2026-08-21T02:00:00+00:00",
   "scope": { "model": { "display_name": "Fable" } } }
 ```
+
+**Codex** — no network call and no credentials. Codex writes a `token_count`
+event on every turn, and each one carries the server's current `rate_limits`, so
+the newest session log under `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` is
+read directly. Only its tail is read, and the day directories are descended by
+number rather than walked.
+
+Codex holds one account per home directory. `CODEX_HOME` is how you point it at
+a second one, and TokenBar honours the same variable — though a login agent does
+not inherit your shell, so in practice it reads `~/.codex`. `--dump` prints the
+account it actually read, because usage numbers mean nothing if you believed a
+different account was signed in.
+
 
 ### Fallbacks
 
@@ -125,9 +142,10 @@ numbers as current.
 
 ### Privacy
 
-Your token is read from the keychain and sent to Anthropic — nowhere else. It is
-never written to disk or logged. The only files TokenBar creates are usage
-percentages under `~/.cache/tokenbar/`.
+Your Claude token is read from the keychain and sent to Anthropic — nowhere
+else. It is never written to disk or logged. Codex involves no credentials at
+all: its numbers come from session logs already on your machine. The only files
+TokenBar creates are usage percentages under `~/.cache/tokenbar/`.
 
 ## Why it owns the whole Touch Bar
 

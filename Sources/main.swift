@@ -63,17 +63,37 @@ if CommandLine.arguments.contains("--probe-controls") {
 /// `TokenBar --dump` prints what the Touch Bar would show and exits — the way to
 /// check the provider without squinting at a 30pt strip.
 if CommandLine.arguments.contains("--dump") {
-    guard let snapshot = ClaudeProvider.read() else {
-        print("\(ClaudeProvider.symbol) \(ClaudeProvider.id): no data"
-            + (ClaudeProvider.lastError.map { " — \($0)" } ?? ""))
-        exit(1)
+    var any = false
+    for provider in trackedProviders {
+        let snapshot = [ClaudeProvider.read(), CodexProvider.read()]
+            .compactMap { $0 }.first { $0.providerID == provider.id }
+
+        guard let snapshot else {
+            var reason = ""
+            if provider.id == ClaudeProvider.id, let error = ClaudeProvider.lastError {
+                reason = " — \(error)"
+            }
+            if provider.id == CodexProvider.id {
+                reason = " — no session log under \(CodexProvider.home.path)"
+            }
+            print("\(provider.symbol) \(provider.id): no data\(reason)")
+            continue
+        }
+        any = true
+
+        let windows = snapshot.gauges.map {
+            "\($0.label) \(String(format: "%.1f", $0.percent))% ↻\($0.resetText ?? "?")"
+        }.joined(separator: "   ")
+        var note = "\(Format.duration(snapshot.age)) old\(snapshot.isStale ? ", stale" : "")"
+        if let detail = snapshot.detail { note += ", \(detail)" }
+        // Codex reads whichever account owns CODEX_HOME, so name it — the
+        // numbers are meaningless if you thought a different one was signed in.
+        if provider.id == CodexProvider.id, let email = CodexProvider.accountEmail() {
+            note += ", \(email)"
+        }
+        print("\(snapshot.symbol) \(snapshot.providerID): \(windows)  [\(note)]")
     }
-    let windows = snapshot.gauges.map {
-        "\($0.label) \(String(format: "%.1f", $0.percent))% ↻\($0.resetText ?? "?")"
-    }.joined(separator: "   ")
-    print("\(snapshot.symbol) \(snapshot.providerID): \(windows)"
-        + "  [\(Format.duration(snapshot.age)) old\(snapshot.isStale ? ", stale" : "")]")
-    exit(0)
+    exit(any ? 0 : 1)
 }
 
 let app = NSApplication.shared

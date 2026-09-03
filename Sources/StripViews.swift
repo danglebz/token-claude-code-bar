@@ -4,11 +4,13 @@ import AppKit
 /// pills keep their slots when there is no data yet.
 let trackedProviders: [(id: String, symbol: String)] = [
     (ClaudeProvider.id, ClaudeProvider.symbol),
+    (CodexProvider.id, CodexProvider.symbol),
 ]
 
 private enum Metrics {
     static let gap: CGFloat = 8
-    /// Session, weekly, and however many per-model weeklies the account has.
+    /// Claude contributes session, weekly and any per-model weeklies; Codex
+    /// adds its primary and, on some plans, a secondary window.
     /// Five is what fits alongside the system buttons.
     static let maxPills = 5
 

@@ -274,7 +274,7 @@ final class UsageStore {
     private let queue = DispatchQueue(label: "com.dabz.tokenbar.usage", qos: .utility)
     private var timer: DispatchSourceTimer?
 
-    private let sources: [UsageSource.Type] = [ClaudeProvider.self]
+    private let sources: [UsageSource.Type] = [ClaudeProvider.self, CodexProvider.self]
 
     func start(interval: TimeInterval = 5) {
         let timer = DispatchSource.makeTimerSource(queue: queue)
