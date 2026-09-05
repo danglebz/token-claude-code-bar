@@ -1,18 +1,30 @@
 import Foundation
 
-/// Codex records a `token_count` event on every turn, and each one carries the
-/// server's current rate-limit state. Reading the newest session log gives real
-/// quota numbers with no network call and no credentials.
+/// Codex's usage comes from `GET /backend-api/wham/usage` — the same endpoint
+/// the CLI polls for itself — using the OAuth token Codex already stored. It
+/// answers whether or not Codex is running, and names the signed-in account.
 ///
-///   {"timestamp":"2026-08-11T14:50:40.878Z","type":"event_msg","payload":{
-///     "type":"token_count","rate_limits":{"primary":{"used_percent":30.0,
-///     "window_minutes":10080,"resets_at":1787017102},"secondary":null,…}}}
-///
-/// The numbers only move while Codex is running, so a stale snapshot is dimmed
-/// rather than shown as current.
+/// The session logs are kept as a fallback. They carry the same numbers, but
+/// only as of the last turn, so they go stale the moment you stop using Codex.
 enum CodexProvider: UsageSource {
     static let id = "codex"
     static let symbol = "⬡"
+
+    private static let endpoint = URL(string: "https://chatgpt.com/backend-api/wham/usage")!
+    private static let refreshInterval: TimeInterval = 60
+    private static let maxBackoff: TimeInterval = 15 * 60
+
+    static let cacheURL = ClaudeProvider.cacheDirectory
+        .appendingPathComponent("codex-usage.json")
+
+    /// Only ever touched from UsageStore's serial queue.
+    private static var cached: Snapshot?
+    private static var nextAttempt: Date?
+    private static var backoff: TimeInterval = refreshInterval
+    private(set) static var lastError: String?
+
+    /// The account the live response reported, which beats decoding the token.
+    private(set) static var liveEmail: String?
 
     /// Codex keeps one account per home directory; `CODEX_HOME` is how you point
     /// it at a second one. Honour the same variable so whichever account the
@@ -31,6 +43,154 @@ enum CodexProvider: UsageSource {
     private static let tailBytes = 512 * 1024
 
     static func read() -> Snapshot? {
+        if let nextAttempt, Date() < nextAttempt {
+            return cached ?? fallback()
+        }
+
+        switch fetch() {
+        case .success(let snapshot):
+            lastError = nil
+            backoff = refreshInterval
+            nextAttempt = Date().addingTimeInterval(refreshInterval)
+            cached = snapshot
+            persist(snapshot)
+            return snapshot
+
+        case .failure(let error):
+            lastError = error.description
+            backoff = min(backoff * 2, maxBackoff)
+            nextAttempt = Date().addingTimeInterval(backoff)
+            return cached ?? fallback()
+        }
+    }
+
+    private static func fallback() -> Snapshot? {
+        snapshot(fromCache: cacheURL) ?? readSessionLog()
+    }
+
+    // MARK: - Live usage
+
+    struct Failure: Error, CustomStringConvertible {
+        let description: String
+        init(_ description: String) { self.description = description }
+    }
+
+    private struct Credentials {
+        let accessToken: String
+        let accountID: String
+    }
+
+    private static func credentials() -> Credentials? {
+        guard let data = try? Data(contentsOf: home.appendingPathComponent("auth.json")),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let tokens = root["tokens"] as? [String: Any],
+              let token = tokens["access_token"] as? String,
+              let account = tokens["account_id"] as? String
+        else { return nil }
+        return Credentials(accessToken: token, accountID: account)
+    }
+
+    static func rawResponse() -> String {
+        guard let credentials = credentials() else { return "no ~/.codex/auth.json — not signed in" }
+        let (status, body) = request(credentials)
+        return "HTTP \(status)\n\(body)"
+    }
+
+    private static func request(_ credentials: Credentials) -> (Int, String) {
+        var request = URLRequest(url: endpoint, timeoutInterval: 10)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(credentials.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue(credentials.accountID, forHTTPHeaderField: "ChatGPT-Account-Id")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        var body = ""
+        var status = 0
+        var transport: String?
+        let done = DispatchSemaphore(value: 0)
+
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            transport = error?.localizedDescription
+            status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if let data { body = String(decoding: data, as: UTF8.self) }
+            done.signal()
+        }.resume()
+
+        guard done.wait(timeout: .now() + 12) == .success else { return (0, "timed out") }
+        if let transport { return (0, transport) }
+        return (status, body)
+    }
+
+    private static func fetch() -> Result<Snapshot, Failure> {
+        guard let credentials = credentials() else {
+            return .failure(Failure("no ~/.codex/auth.json — not signed in"))
+        }
+        let (status, body) = request(credentials)
+        guard (200..<300).contains(status) else {
+            return .failure(Failure(status == 0 ? body : "HTTP \(status): \(body.prefix(160))"))
+        }
+        guard let data = body.data(using: .utf8),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let limits = root["rate_limit"] as? [String: Any]
+        else { return .failure(Failure("unexpected response: \(body.prefix(160))")) }
+
+        let gauges = ["primary_window", "secondary_window"].compactMap { key -> Gauge? in
+            guard let window = limits[key] as? [String: Any],
+                  let percent = numeric(window["used_percent"]) else { return nil }
+            let minutes = Int((numeric(window["limit_window_seconds"]) ?? 0) / 60)
+            let resets = numeric(window["reset_at"]).map { Date(timeIntervalSince1970: $0) }
+            return Gauge(label: Format.window(minutes: minutes), percent: percent, resetsAt: resets)
+        }
+        guard !gauges.isEmpty else { return .failure(Failure("no rate_limit windows: \(body.prefix(160))")) }
+
+        liveEmail = root["email"] as? String
+        return .success(Snapshot(providerID: id, symbol: symbol, gauges: gauges,
+                                 capturedAt: Date(), detail: root["plan_type"] as? String))
+    }
+
+    /// The API sends integers where the logs send doubles.
+    private static func numeric(_ value: Any?) -> Double? {
+        (value as? Double) ?? (value as? Int).map(Double.init)
+    }
+
+    private static func persist(_ snapshot: Snapshot) {
+        let payload: [String: Any] = [
+            "ts": snapshot.capturedAt.timeIntervalSince1970,
+            "plan": snapshot.detail as Any,
+            "gauges": snapshot.gauges.map { gauge -> [String: Any] in
+                var out: [String: Any] = ["label": gauge.label, "pct": gauge.percent]
+                if let resetsAt = gauge.resetsAt { out["resets"] = resetsAt.timeIntervalSince1970 }
+                return out
+            },
+        ]
+        do {
+            try FileManager.default.createDirectory(at: ClaudeProvider.cacheDirectory,
+                                                    withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: payload, options: [])
+                .write(to: cacheURL, options: .atomic)
+        } catch {
+            lastError = "cache write failed: \(error.localizedDescription)"
+        }
+    }
+
+    private static func snapshot(fromCache url: URL) -> Snapshot? {
+        guard let data = try? Data(contentsOf: url),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return nil }
+        let gauges = ((root["gauges"] as? [[String: Any]]) ?? []).compactMap { entry -> Gauge? in
+            guard let label = entry["label"] as? String,
+                  let percent = entry["pct"] as? Double else { return nil }
+            return Gauge(label: label, percent: percent,
+                         resetsAt: (entry["resets"] as? Double).map { Date(timeIntervalSince1970: $0) })
+        }
+        guard !gauges.isEmpty else { return nil }
+        let captured = (root["ts"] as? Double).map { Date(timeIntervalSince1970: $0) } ?? Date()
+        return Snapshot(providerID: id, symbol: symbol, gauges: gauges,
+                        capturedAt: captured, detail: root["plan"] as? String)
+    }
+
+    // MARK: - Session-log fallback
+
+    private static func readSessionLog() -> Snapshot? {
         guard let file = newestRollout(), let text = FileTail.read(file, bytes: tailBytes) else {
             return nil
         }
@@ -135,7 +295,9 @@ enum CodexProvider: UsageSource {
                        plan: auth?["chatgpt_plan_type"] as? String)
     }
 
-    static func accountEmail() -> String? { account()?.email }
+    /// The live response names the account; fall back to the stored token only
+    /// when the request has not succeeded yet.
+    static func accountEmail() -> String? { liveEmail ?? account()?.email }
 
     /// Why the newest log was rejected, for `--dump`.
     private(set) static var lastSkipReason: String?

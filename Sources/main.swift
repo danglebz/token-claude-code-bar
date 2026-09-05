@@ -60,6 +60,24 @@ if CommandLine.arguments.contains("--probe-controls") {
     exit(Keyboard.isTrusted ? 0 : 1)
 }
 
+/// `TokenBar --probe-codex` mirrors --probe-usage for the other provider.
+if CommandLine.arguments.contains("--probe-codex") {
+    if CommandLine.arguments.contains("--raw") {
+        print(CodexProvider.rawResponse())
+        exit(0)
+    }
+    if let snapshot = CodexProvider.read() {
+        print("OK — \(snapshot.gauges.count) window(s)"
+            + (CodexProvider.accountEmail().map { " for \($0)" } ?? ""))
+        for gauge in snapshot.gauges {
+            print("  \(gauge.label)  \(String(format: "%.1f", gauge.percent))%  ↻\(gauge.resetText ?? "?")")
+        }
+        exit(0)
+    }
+    print("FAILED — \(CodexProvider.lastError ?? "no data")")
+    exit(1)
+}
+
 /// `TokenBar --dump` prints what the Touch Bar would show and exits — the way to
 /// check the provider without squinting at a 30pt strip.
 if CommandLine.arguments.contains("--dump") {

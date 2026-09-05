@@ -40,7 +40,8 @@ appears on its own without a code change.
   needed.
 - Claude Code signed in with a **Claude.ai subscription**. The usage endpoint is
   OAuth-only, so API-key setups have nothing to report.
-- Codex is optional. Its pill simply says `no data` when no session log exists.
+- Codex is optional, and signed in with `codex login`. Its pills say `no data`
+  when it is not.
 
 Built and verified on macOS 26.6.1 (Tahoe), Swift 6.3.
 
@@ -120,17 +121,26 @@ pills render — so a window Anthropic adds later shows up without a code change
   "scope": { "model": { "display_name": "Fable" } } }
 ```
 
-**Codex** — no network call and no credentials. Codex writes a `token_count`
-event on every turn, and each one carries the server's current `rate_limits`, so
-the newest session log under `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` is
-read directly. Only its tail is read, and the day directories are descended by
-number rather than walked.
+**Codex** — `GET https://chatgpt.com/backend-api/wham/usage`, the endpoint the
+Codex CLI polls for itself, authenticated with the OAuth token Codex already
+stored in `~/.codex/auth.json` and the `ChatGPT-Account-Id` header. Same cadence
+and backoff as Claude. The response names the account and plan, so the pills can
+never quietly report someone else's quota.
+
+Reading the session logs was the first approach and remains the fallback: every
+Codex turn writes a `token_count` event carrying the same `rate_limits`, under
+`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`. Only the tail is read, and the
+day directories are descended by number rather than walked. It is a fallback
+rather than the source because those numbers freeze the moment you stop using
+Codex — the log says 19% for two days while the live figure climbs to 90%.
+
+The logs carry no account id, so when one is used the recorded `plan_type` is
+checked against the signed-in plan and a mismatch is discarded — a log left
+behind by a previous login is otherwise indistinguishable from a current one.
 
 Codex holds one account per home directory. `CODEX_HOME` is how you point it at
 a second one, and TokenBar honours the same variable — though a login agent does
-not inherit your shell, so in practice it reads `~/.codex`. `--dump` prints the
-account it actually read, because usage numbers mean nothing if you believed a
-different account was signed in.
+not inherit your shell, so in practice it reads `~/.codex`.
 
 ### Fallbacks
 
@@ -145,9 +155,9 @@ numbers as current.
 
 ### Privacy
 
-Your Claude token is read from the keychain and sent to Anthropic — nowhere
-else. It is never written to disk or logged. Codex involves no credentials at
-all: its numbers come from session logs already on your machine. The only files
+Each provider's token goes to that provider and nowhere else: Claude's is read
+from the keychain and sent to Anthropic, Codex's is read from `~/.codex/auth.json`
+and sent to OpenAI. Neither is written to disk or logged. The only files
 TokenBar creates are usage percentages under `~/.cache/tokenbar/`.
 
 ## Why it owns the whole Touch Bar
@@ -205,6 +215,8 @@ BIN=./build/TokenBar.app/Contents/MacOS/TokenBar
 $BIN --dump                # what the strip would show, with data age
 $BIN --probe-usage         # just the API call, parsed
 $BIN --probe-usage --raw   # the raw response — how to find a newly added window
+$BIN --probe-codex         # the Codex API call, parsed
+$BIN --probe-codex --raw   # its raw response
 $BIN --probe-controls      # which system controls work, and what is blocking them
 ```
 
